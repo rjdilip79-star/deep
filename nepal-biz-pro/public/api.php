@@ -1,16 +1,156 @@
 <?php
 declare(strict_types=1);
-// API foundation only. Add authentication, tenant/branch authorization and idempotent sync before exposing publicly.
+
+/**
+ * Nepal Biz Pro API foundation.
+ * Same-origin JSON API. HTTPS is mandatory in production.
+ * Before commercial launch add login throttling, password reset, MFA, monitoring,
+ * database-backed sessions, backups and an independently reviewed deployment.
+ */
 header('Content-Type: application/json; charset=utf-8');
-header('Cache-Control: no-store');
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { header('Access-Control-Allow-Methods: GET,POST,OPTIONS'); exit; }
-$envFile=dirname(__DIR__).'/.env'; $env=[];
-if(is_file($envFile)){foreach(file($envFile,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES) as $line){if(str_starts_with(trim($line),'#')||!str_contains($line,'='))continue;[$k,$v]=explode('=',$line,2);$env[trim($k)]=trim(trim($v),"\"'");}}
-function cfgv($k,$d=''){global $env;return $env[$k]??$d;}
+header('Cache-Control: no-store, private');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+
+function respond(int $status, array $data): never {
+    http_response_code($status);
+    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+function body(): array {
+    $raw = file_get_contents('php://input');
+    $data = json_decode($raw ?: '{}', true);
+    if (!is_array($data)) respond(400, ['error' => 'Invalid JSON request.']);
+    return $data;
+}
+function env_config(): array {
+    $file = dirname(__DIR__) . '/.env';
+    if (!is_file($file)) return [];
+    $values = [];
+    foreach (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
+        $line = trim($line);
+        if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) continue;
+        [$key, $value] = explode('=', $line, 2);
+        $values[trim($key)] = trim(trim($value), "\"'");
+    }
+    return $values;
+}
+$config = env_config();
+$https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off');
+if (PHP_SAPI !== 'cli' && !$https && ($_SERVER['HTTP_HOST'] ?? '') !== 'localhost') {
+    // Do not issue an insecure session cookie on a public HTTP deployment.
+    if (($_GET['action'] ?? '') !== 'health') respond(400, ['error' => 'HTTPS is required for authenticated API requests.']);
+}
+session_name('NBPSESSID');
+session_set_cookie_params([
+    'lifetime' => 0, 'path' => '/',
+    'secure' => $https, 'httponly' => true, 'samesite' => 'Strict'
+]);
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+
 try {
- $pdo=new PDO('mysql:host='.cfgv('DB_HOST','127.0.0.1').';port='.cfgv('DB_PORT','3306').';dbname='.cfgv('DB_NAME','nepal_biz_pro').';charset=utf8mb4',cfgv('DB_USER'),cfgv('DB_PASS'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
- $action=$_GET['action']??'health';
- if($action==='health'){echo json_encode(['ok'=>true,'app'=>'Nepal Biz Pro API','mode'=>'foundation']);exit;}
- // Deliberately deny writes until authentication + tenant/branch authorization are implemented.
- http_response_code(501);echo json_encode(['error'=>'API endpoint not enabled in foundation build. Configure authentication and business permissions first.']);
-} catch(Throwable $e){http_response_code(503);echo json_encode(['error'=>'Service unavailable. Check server configuration.']);}
+    $pdo = new PDO(
+        'mysql:host=' . ($config['DB_HOST'] ?? '127.0.0.1') .
+        ';port=' . ($config['DB_PORT'] ?? '3306') .
+        ';dbname=' . ($config['DB_NAME'] ?? 'nepal_biz_pro') . ';charset=utf8mb4',
+        $config['DB_USER'] ?? '', $config['DB_PASS'] ?? '',
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+         PDO::ATTR_EMULATE_PREPARES => false]
+    );
+    $action = $_GET['action'] ?? 'health';
+    $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+    if ($action === 'health' && $method === 'GET') {
+        respond(200, ['ok' => true, 'app' => 'Nepal Biz Pro API', 'version' => '0.2-foundation']);
+    }
+
+    if ($action === 'login' && $method === 'POST') {
+        $input = body();
+        $email = filter_var(trim((string)($input['email'] ?? '')), FILTER_VALIDATE_EMAIL);
+        $password = (string)($input['password'] ?? '');
+        $businessId = filter_var($input['business_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$email || !$businessId || $password === '' || strlen($password) > 4096) {
+            respond(422, ['error' => 'Valid email, password and business ID are required.']);
+        }
+        $stmt = $pdo->prepare('SELECT id,business_id,name,email,password_hash,role,active FROM users WHERE business_id=? AND email=? LIMIT 1');
+        $stmt->execute([$businessId, $email]);
+        $user = $stmt->fetch();
+        if (!$user || !(bool)$user['active'] || !password_verify($password, $user['password_hash'])) {
+            respond(401, ['error' => 'Email or password is incorrect.']);
+        }
+        session_regenerate_id(true);
+        $_SESSION['user'] = [
+            'id' => (int)$user['id'], 'business_id' => (int)$user['business_id'],
+            'name' => $user['name'], 'email' => $user['email'], 'role' => $user['role']
+        ];
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
+        respond(200, ['ok' => true, 'user' => $_SESSION['user'], 'csrf_token' => $_SESSION['csrf']]);
+    }
+
+    if ($action === 'me' && $method === 'GET') {
+        if (empty($_SESSION['user'])) respond(401, ['error' => 'Authentication required.']);
+        respond(200, ['user' => $_SESSION['user'], 'csrf_token' => $_SESSION['csrf'] ?? null]);
+    }
+
+    if (empty($_SESSION['user'])) respond(401, ['error' => 'Authentication required.']);
+    $user = $_SESSION['user'];
+
+    if (in_array($method, ['POST','PUT','PATCH','DELETE'], true)) {
+        $token = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+        if (!is_string($token) || empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $token)) {
+            respond(403, ['error' => 'CSRF validation failed.']);
+        }
+    }
+
+    if ($action === 'logout' && $method === 'POST') {
+        $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+            setcookie(session_name(), '', time() - 42000, $params['path'], '', $params['secure'], $params['httponly']);
+        }
+        session_destroy();
+        respond(200, ['ok' => true]);
+    }
+
+    if ($action === 'products' && $method === 'GET') {
+        $branchId = filter_var($_GET['branch_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$branchId) respond(422, ['error' => 'branch_id is required.']);
+        $branch = $pdo->prepare('SELECT id FROM branches WHERE id=? AND business_id=? AND active=1');
+        $branch->execute([$branchId, $user['business_id']]);
+        if (!$branch->fetch()) respond(404, ['error' => 'Branch not found.']);
+        $stmt = $pdo->prepare('SELECT p.id,p.sku,p.barcode,p.name,p.category,p.unit,p.selling_price,p.cost_price,COALESCE(s.qty,0) AS stock FROM products p LEFT JOIN branch_stock s ON s.product_id=p.id AND s.branch_id=? WHERE p.business_id=? AND p.active=1 ORDER BY p.name LIMIT 1000');
+        $stmt->execute([$branchId, $user['business_id']]);
+        respond(200, ['products' => $stmt->fetchAll()]);
+    }
+
+    if ($action === 'products' && $method === 'POST') {
+        if (!in_array($user['role'], ['owner','admin','manager'], true)) respond(403, ['error' => 'You do not have permission to add products.']);
+        $input = body();
+        $sku = trim((string)($input['sku'] ?? ''));
+        $name = trim((string)($input['name'] ?? ''));
+        $barcode = trim((string)($input['barcode'] ?? ''));
+        $unit = trim((string)($input['unit'] ?? 'pcs'));
+        $category = trim((string)($input['category'] ?? ''));
+        $price = filter_var($input['selling_price'] ?? null, FILTER_VALIDATE_FLOAT);
+        $cost = filter_var($input['cost_price'] ?? 0, FILTER_VALIDATE_FLOAT);
+        if ($sku === '' || strlen($sku)>80 || $name === '' || mb_strlen($name)>190 ||
+            $unit === '' || strlen($unit)>30 || $price === false || $price < 0 ||
+            $cost === false || $cost < 0 || strlen($barcode)>100 || strlen($category)>120) {
+            respond(422, ['error' => 'Product fields are invalid.']);
+        }
+        $stmt = $pdo->prepare('INSERT INTO products (business_id,sku,barcode,name,category,unit,cost_price,selling_price) VALUES (?,?,?,?,?,?,?,?)');
+        try {
+            $stmt->execute([$user['business_id'],$sku,$barcode !== '' ? $barcode : null,$name,$category !== '' ? $category : null,$unit,$cost,$price]);
+        } catch (PDOException $e) {
+            if ($e->getCode() === '23000') respond(409, ['error' => 'SKU or barcode already exists for this business.']);
+            throw $e;
+        }
+        respond(201, ['ok' => true, 'product_id' => (int)$pdo->lastInsertId()]);
+    }
+
+    respond(404, ['error' => 'API route not found.']);
+} catch (Throwable $e) {
+    error_log('Nepal Biz Pro API error: ' . $e->getMessage());
+    respond(503, ['error' => 'Service unavailable. Check server configuration.']);
+}
