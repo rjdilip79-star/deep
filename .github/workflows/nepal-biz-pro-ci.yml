@@ -1,0 +1,29 @@
+name: Nepal Biz Pro checks
+
+on:
+  push:
+    branches: [nepal-biz-pro]
+    paths:
+      - "nepal-biz-pro/**"
+      - ".github/workflows/nepal-biz-pro-ci.yml"
+  pull_request:
+    branches: [nepal-biz-pro]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          extensions: mbstring, pdo_mysql
+      - name: Lint PHP API
+        run: php -l nepal-biz-pro/public/api.php
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check browser JavaScript syntax
+        run: node --check nepal-biz-pro/public/app.js
