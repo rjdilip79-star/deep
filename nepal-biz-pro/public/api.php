@@ -113,6 +113,65 @@ try {
         respond(200, ['ok' => true]);
     }
 
+    // Branch stock: every movement is recorded and applied atomically.
+    if ($action === 'stock' && $method === 'GET') {
+        $branchId = filter_var($_GET['branch_id'] ?? null, FILTER_VALIDATE_INT);
+        if (!$branchId) respond(422, ['error' => 'branch_id is required.']);
+        $branch = $pdo->prepare('SELECT id FROM branches WHERE id=? AND business_id=? AND active=1');
+        $branch->execute([$branchId, $user['business_id']]);
+        if (!$branch->fetch()) respond(404, ['error' => 'Branch not found.']);
+        $stmt = $pdo->prepare('SELECT p.id AS product_id,p.sku,p.barcode,p.name,p.unit,p.reorder_level,COALESCE(s.qty,0) AS qty,COALESCE(s.qty,0)-p.reorder_level AS above_reorder FROM products p LEFT JOIN branch_stock s ON s.product_id=p.id AND s.branch_id=? WHERE p.business_id=? AND p.active=1 ORDER BY p.name LIMIT 2000');
+        $stmt->execute([$branchId, $user['business_id']]);
+        respond(200, ['stock' => $stmt->fetchAll()]);
+    }
+
+    if ($action === 'stock' && $method === 'POST') {
+        if (!in_array($user['role'], ['owner','admin','manager'], true)) respond(403, ['error' => 'You do not have permission to change stock.']);
+        $input = body();
+        $branchId = filter_var($input['branch_id'] ?? null, FILTER_VALIDATE_INT);
+        $productId = filter_var($input['product_id'] ?? null, FILTER_VALIDATE_INT);
+        $type = (string)($input['movement_type'] ?? '');
+        $qty = filter_var($input['quantity'] ?? null, FILTER_VALIDATE_FLOAT);
+        $reference = trim((string)($input['reference'] ?? ''));
+        $allowed = ['opening','purchase','return','damage','adjustment'];
+        if (!$branchId || !$productId || !in_array($type, $allowed, true) ||
+            $qty === false || !is_finite((float)$qty) || abs((float)$qty) < 0.0005 ||
+            abs((float)$qty) > 100000000 || strlen($reference) > 100 ||
+            ($type !== 'adjustment' && $qty < 0)) {
+            respond(422, ['error' => 'Stock movement details are invalid.']);
+        }
+        $branch = $pdo->prepare('SELECT id FROM branches WHERE id=? AND business_id=? AND active=1');
+        $branch->execute([$branchId, $user['business_id']]);
+        if (!$branch->fetch()) respond(404, ['error' => 'Branch not found.']);
+        $product = $pdo->prepare('SELECT id FROM products WHERE id=? AND business_id=? AND active=1');
+        $product->execute([$productId, $user['business_id']]);
+        if (!$product->fetch()) respond(404, ['error' => 'Product not found.']);
+        $delta = in_array($type, ['damage'], true) ? -(float)$qty : (float)$qty;
+        $pdo->beginTransaction();
+        try {
+            $lock = $pdo->prepare('SELECT qty FROM branch_stock WHERE branch_id=? AND product_id=? FOR UPDATE');
+            $lock->execute([$branchId, $productId]);
+            $current = $lock->fetch();
+            $before = $current ? (float)$current['qty'] : 0.0;
+            $after = $before + $delta;
+            if ($after < -0.0001) {
+                $pdo->rollBack();
+                respond(409, ['error' => 'Stock cannot become negative.']);
+            }
+            $upsert = $pdo->prepare('INSERT INTO branch_stock (branch_id,product_id,qty) VALUES (?,?,?) ON DUPLICATE KEY UPDATE qty=VALUES(qty)');
+            $upsert->execute([$branchId,$productId,max(0,$after)]);
+            $movement = $pdo->prepare('INSERT INTO stock_movements (branch_id,product_id,movement_type,qty_change,reference,user_id) VALUES (?,?,?,?,?,?)');
+            $movement->execute([$branchId,$productId,$type,$delta,$reference !== '' ? $reference : null,$user['id']]);
+            $audit = $pdo->prepare('INSERT INTO audit_logs (business_id,user_id,action,entity_type,entity_id,details) VALUES (?,?,?,?,?,?)');
+            $audit->execute([$user['business_id'],$user['id'],'stock.' . $type,'product',(string)$productId,json_encode(['branch_id'=>$branchId,'before'=>$before,'change'=>$delta,'after'=>$after,'reference'=>$reference], JSON_UNESCAPED_UNICODE)]);
+            $pdo->commit();
+            respond(201, ['ok'=>true,'branch_id'=>$branchId,'product_id'=>$productId,'quantity_before'=>$before,'quantity_change'=>$delta,'quantity_after'=>$after]);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+    }
+
     if ($action === 'products' && $method === 'GET') {
         $branchId = filter_var($_GET['branch_id'] ?? null, FILTER_VALIDATE_INT);
         if (!$branchId) respond(422, ['error' => 'branch_id is required.']);
