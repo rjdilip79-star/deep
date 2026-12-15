@@ -125,3 +125,63 @@ CREATE TABLE audit_logs (
  INDEX idx_audit_business_date(business_id,created_at),
  FOREIGN KEY (business_id) REFERENCES businesses(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- International configuration: Nepal is the default market, not a hard-coded limit.
+CREATE TABLE business_settings (
+ business_id BIGINT UNSIGNED PRIMARY KEY,
+ locale VARCHAR(20) NOT NULL DEFAULT 'ne-NP',
+ timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Kathmandu',
+ date_format VARCHAR(24) NOT NULL DEFAULT 'Y-m-d',
+ number_format VARCHAR(24) NOT NULL DEFAULT 'en-IN',
+ tax_inclusive_prices BOOLEAN NOT NULL DEFAULT FALSE,
+ tax_registration_number VARCHAR(100) NULL,
+ invoice_prefix VARCHAR(24) NOT NULL DEFAULT 'INV',
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE business_tax_rates (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ tax_name VARCHAR(80) NOT NULL,
+ tax_code VARCHAR(32) NULL,
+ rate_percent DECIMAL(8,4) NOT NULL,
+ is_compound BOOLEAN NOT NULL DEFAULT FALSE,
+ active BOOLEAN NOT NULL DEFAULT TRUE,
+ effective_from DATE NULL,
+ effective_to DATE NULL,
+ INDEX idx_tax_business_active(business_id,active),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE business_payment_methods (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ method_code VARCHAR(32) NOT NULL,
+ display_name VARCHAR(80) NOT NULL,
+ active BOOLEAN NOT NULL DEFAULT TRUE,
+ UNIQUE KEY uq_payment_method(business_id,method_code),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE currency_exchange_rates (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ base_currency CHAR(3) NOT NULL,
+ quote_currency CHAR(3) NOT NULL,
+ exchange_rate DECIMAL(20,8) NOT NULL,
+ effective_at DATETIME NOT NULL,
+ source VARCHAR(80) NULL,
+ INDEX idx_fx_business_date(business_id,effective_at),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sale_taxes (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ sale_id BIGINT UNSIGNED NOT NULL,
+ tax_name VARCHAR(80) NOT NULL,
+ tax_code VARCHAR(32) NULL,
+ rate_percent DECIMAL(8,4) NOT NULL,
+ taxable_amount DECIMAL(14,2) NOT NULL,
+ tax_amount DECIMAL(14,2) NOT NULL,
+ FOREIGN KEY (sale_id) REFERENCES sales(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
