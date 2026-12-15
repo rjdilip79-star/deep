@@ -185,3 +185,68 @@ CREATE TABLE sale_taxes (
  tax_amount DECIMAL(14,2) NOT NULL,
  FOREIGN KEY (sale_id) REFERENCES sales(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Supplier purchasing and accounts payable.
+CREATE TABLE suppliers (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ name VARCHAR(180) NOT NULL,
+ phone VARCHAR(40) NULL,
+ email VARCHAR(190) NULL,
+ tax_number VARCHAR(100) NULL,
+ address VARCHAR(255) NULL,
+ active BOOLEAN NOT NULL DEFAULT TRUE,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ INDEX idx_supplier_business_name(business_id,name),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE purchases (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ branch_id BIGINT UNSIGNED NOT NULL,
+ supplier_id BIGINT UNSIGNED NOT NULL,
+ invoice_no VARCHAR(80) NOT NULL,
+ purchase_date DATE NOT NULL,
+ subtotal DECIMAL(14,2) NOT NULL,
+ tax_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+ discount DECIMAL(14,2) NOT NULL DEFAULT 0,
+ total DECIMAL(14,2) NOT NULL,
+ notes VARCHAR(500) NULL,
+ created_by BIGINT UNSIGNED NOT NULL,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_purchase_invoice(business_id,invoice_no),
+ INDEX idx_purchase_business_date(business_id,purchase_date),
+ FOREIGN KEY (business_id) REFERENCES businesses(id),
+ FOREIGN KEY (branch_id) REFERENCES branches(id),
+ FOREIGN KEY (supplier_id) REFERENCES suppliers(id),
+ FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE purchase_items (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ purchase_id BIGINT UNSIGNED NOT NULL,
+ product_id BIGINT UNSIGNED NOT NULL,
+ product_name VARCHAR(190) NOT NULL,
+ qty DECIMAL(14,3) NOT NULL,
+ unit_cost DECIMAL(14,2) NOT NULL,
+ line_total DECIMAL(14,2) NOT NULL,
+ FOREIGN KEY (purchase_id) REFERENCES purchases(id),
+ FOREIGN KEY (product_id) REFERENCES products(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE supplier_payments (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ supplier_id BIGINT UNSIGNED NOT NULL,
+ purchase_id BIGINT UNSIGNED NULL,
+ amount DECIMAL(14,2) NOT NULL,
+ payment_method VARCHAR(32) NOT NULL DEFAULT 'cash',
+ reference VARCHAR(100) NULL,
+ paid_at DATETIME NOT NULL,
+ created_by BIGINT UNSIGNED NOT NULL,
+ FOREIGN KEY (business_id) REFERENCES businesses(id),
+ FOREIGN KEY (supplier_id) REFERENCES suppliers(id),
+ FOREIGN KEY (purchase_id) REFERENCES purchases(id),
+ FOREIGN KEY (created_by) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
