@@ -9,7 +9,7 @@ One business platform for Nepal retail and hospitality:
 - Shared responsive UI intended for desktop, tablet and mobile
 - Electron desktop wrapper foundation
 - Offline-first local sales storage using IndexedDB
-- PHP 8.2+ JSON API and MySQL 8 schema foundation
+- PHP 8.2+ JSON API and MySQL 8 schema foundation\n- International-ready configuration schema: business locale, timezone, date/number formats, configurable tax rates, payment methods, exchange-rate records and per-sale tax breakdown; Nepal (NP/NPR, Asia/Kathmandu) remains the default
 
 ## Current implemented scope
 - Responsive bilingual POS prototype with language switching.
@@ -47,5 +47,5 @@ The PWA can be installed by supported browsers when served over HTTPS. The `desk
 ## Offline and synchronization design
 Each local sale receives a client UUID and remains pending on the device. The future sync service must be idempotent, enforce tenant/branch permissions, handle duplicate retries, reconcile stock safely, and report conflicts. Two disconnected tills must not both assume they can sell the last unit. Implement per-terminal stock allocation or manager resolution.
 
-## Nepal launch requirements
+## International operation and country compliance\nEach business is designed to select its own country, currency, locale, timezone, tax registration number, tax rates and payment methods. A business can therefore configure branches for its operating region; country-specific tax and invoice rules must be reviewed and configured before use. Multi-currency exchange-rate records and tax breakdown storage are in the schema, but exchange-rate automation, tax calculation in checkout, localized invoice templates, and country-specific legal certification are not implemented yet. Do not assume one tax setup is valid worldwide.\n\n## Nepal launch requirements
 Validate VAT and invoice rules with Nepal's Inland Revenue Department (IRD), including any applicable electronic billing requirements, before launch. Also test local printers, barcode scanners, cash drawers, QR payments, backups/restores, security, load, and recovery with real pilot businesses. No IRD certification or compliance approval is claimed.
