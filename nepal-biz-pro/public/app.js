@@ -17,6 +17,7 @@ const dictionary = {
     notConfigured:'Cloud API जोडिएको छैन। स्थानीय बिक्री सुरक्षित छन्।',
     stock:'स्टक', paymentCash:'नगद / Cash', paymentQR:'QR', paymentCard:'कार्ड / Card',
     paymentCredit:'उधारो / Credit', remove:'हटाउनुहोस्', qty:'परिमाण',
+    hardwareTitle:'POS Hardware Station',hardwareIntro:'एउटै POS स्टेशनमा आवश्यक उपकरणहरू जडान र व्यवस्थापन गर्नुहोस्।',setupRequired:'सेटअप आवश्यक',notConfigured:'जडान पुष्टि भएको छैन',touchscreen:'Touchscreen POS Terminal',touchscreenDesc:'मुख्य कम्प्युटर र टच डिस्प्ले',barcodeScanner:'Barcode Scanner',scannerDesc:'USB / Bluetooth · Keyboard-wedge support',receiptPrinter:'Thermal Receipt Printer',printerDesc:'58mm / 80mm · ESC/POS compatible',cashDrawer:'Cash Drawer',drawerDesc:'Printer-kick वा supported interface',cardReader:'Card / QR Payment Terminal',readerDesc:'Payment provider अनुसार integration',ups:'UPS Power Backup',upsDesc:'बिजुली जाँदा POS सुरक्षित राख्न',scannerTest:'Barcode Scanner Input',scannerTestDesc:'USB/Bluetooth scanner ले यो बाकसमा barcode टाइप गरेर Enter पठाउन सक्छ।',scanAdd:'Scan गरेर सामान थप्नुहोस्',hardwareNote:'नोट: उपकरणको वास्तविक जडान र Cash Drawer / Thermal Printer को सीधा नियन्त्रणका लागि OS driver वा स्थानीय Hardware Bridge चाहिन्छ। यो पेजले जडान भएको भनेर झूटो स्थिति देखाउँदैन.',scannerPlaceholder:'Scan barcode here / यहाँ Scan गर्नुहोस्',scanFound:'सामान कार्टमा थपियो।',scanUnknown:'यो barcode नमुना सामानमा भेटिएन। वास्तविक Product Catalog जोड्न बाँकी छ.'
     demo:'नमुना सामान', emptyCart:'कार्ट खाली छ।', localInvoice:'स्थानीय बिल',
     pending:'सिंक बाँकी', error:'त्रुटि भयो। कृपया फेरि प्रयास गर्नुहोस्।'
   },
@@ -36,6 +37,7 @@ const dictionary = {
     notConfigured:'Cloud API is not connected. Local sales are preserved.',
     stock:'Stock', paymentCash:'Cash', paymentQR:'QR', paymentCard:'Card',
     paymentCredit:'Credit', remove:'Remove', qty:'Qty',
+    hardwareTitle:'POS Hardware Station',hardwareIntro:'Connect and manage the devices used at your checkout counter.',setupRequired:'Setup required',notConfigured:'Connection not verified',touchscreen:'Touchscreen POS Terminal',touchscreenDesc:'Main computer and touch display',barcodeScanner:'Barcode Scanner',scannerDesc:'USB / Bluetooth · Keyboard-wedge support',receiptPrinter:'Thermal Receipt Printer',printerDesc:'58mm / 80mm · ESC/POS compatible',cashDrawer:'Cash Drawer',drawerDesc:'Printer-kick or supported interface',cardReader:'Card / QR Payment Terminal',readerDesc:'Integration depends on payment provider',ups:'UPS Power Backup',upsDesc:'Protect the POS during power interruptions',scannerTest:'Barcode Scanner Input',scannerTestDesc:'A USB/Bluetooth scanner can type a barcode into this field and send Enter.',scanAdd:'Scan and add product',hardwareNote:'Note: Direct printer and cash-drawer control requires an operating-system driver or local hardware bridge. This page does not falsely report devices as connected.',scannerPlaceholder:'Scan barcode here',scanFound:'Product added to cart.',scanUnknown:'Barcode not found in sample products. Connect the real product catalog to use it.'
     demo:'Sample product', emptyCart:'Your cart is empty.', localInvoice:'Local invoice',
     pending:'Pending sync', error:'Something went wrong. Please try again.'
   }
@@ -72,6 +74,7 @@ function applyLanguage(){
   $('#payment').options[1].text=t('paymentQR');
   $('#payment').options[2].text=t('paymentCard');
   $('#payment').options[3].text=t('paymentCredit');
+  $('#scannerInput').placeholder=t('scannerPlaceholder');
   renderProducts(); renderCart(); renderHistory(); updateNetwork();
 }
 function setText(el, value){el.textContent=value;}
@@ -166,6 +169,15 @@ $('#language').addEventListener('change',event=>{
 $('#search').addEventListener('input',renderProducts);
 $('#checkout').addEventListener('click',checkout);
 $('#sync').addEventListener('click',syncPending);
+function scanBarcode(){
+  const field=$('#scannerInput'); const code=field.value.trim(); if(!code)return;
+  const product=products.find(p=>p.sku.toLowerCase()===code.toLowerCase() || String(p.id)===code);
+  if(product){addToCart(product.id);setText($('#hardwareMessage'),t('scanFound'));}
+  else setText($('#hardwareMessage'),t('scanUnknown'));
+  field.value='';field.focus();
+}
+$('#scanBarcode').addEventListener('click',scanBarcode);
+$('#scannerInput').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();scanBarcode();}});
 window.addEventListener('online',updateNetwork);
 window.addEventListener('offline',updateNetwork);
 if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
