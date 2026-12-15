@@ -113,6 +113,82 @@ try {
         respond(200, ['ok' => true]);
     }
 
+    // Checkout endpoint: idempotent sale creation, stock deduction and audit in one transaction.
+    if ($action === 'sales' && $method === 'POST') {
+        if (!in_array($user['role'], ['owner','admin','manager','cashier'], true)) respond(403,['error'=>'You do not have permission to create sales.']);
+        $input=body();
+        $uuid=strtolower(trim((string)($input['client_uuid'] ?? '')));
+        $branchId=filter_var($input['branch_id'] ?? null,FILTER_VALIDATE_INT);
+        $invoice=trim((string)($input['invoice_no'] ?? ''));
+        $payment=(string)($input['payment_method'] ?? 'cash');
+        $discount=filter_var($input['discount'] ?? 0,FILTER_VALIDATE_FLOAT);
+        $items=$input['items'] ?? null;
+        if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/',$uuid) ||
+            !$branchId || $invoice==='' || strlen($invoice)>48 ||
+            !in_array($payment,['cash','card','qr','credit'],true) ||
+            $discount===false || $discount<0 || !is_array($items) || count($items)<1 || count($items)>200) {
+            respond(422,['error'=>'Sale details are invalid.']);
+        }
+        $branch=$pdo->prepare('SELECT id FROM branches WHERE id=? AND business_id=? AND active=1');
+        $branch->execute([$branchId,$user['business_id']]);
+        if (!$branch->fetch()) respond(404,['error'=>'Branch not found.']);
+        $pdo->beginTransaction();
+        try {
+            $receipt=$pdo->prepare('SELECT result_json FROM sync_receipts WHERE business_id=? AND client_uuid=? FOR UPDATE');
+            $receipt->execute([$user['business_id'],$uuid]);
+            $existing=$receipt->fetch();
+            if ($existing) {
+                $pdo->commit();
+                $result=json_decode($existing['result_json'],true);
+                respond(200,['ok'=>true,'duplicate'=>true,'sale'=>$result]);
+            }
+            $normalized=[]; $subtotal=0.0;
+            $productLock=$pdo->prepare('SELECT p.id,p.name,p.selling_price,p.cost_price,COALESCE(bs.qty,0) AS qty FROM products p LEFT JOIN branch_stock bs ON bs.product_id=p.id AND bs.branch_id=? WHERE p.id=? AND p.business_id=? AND p.active=1 FOR UPDATE');
+            foreach ($items as $item) {
+                if (!is_array($item)) respond(422,['error'=>'Sale item is invalid.']);
+                $pid=filter_var($item['product_id'] ?? null,FILTER_VALIDATE_INT);
+                $qty=filter_var($item['quantity'] ?? null,FILTER_VALIDATE_FLOAT);
+                if (!$pid || $qty===false || !is_finite((float)$qty) || $qty<=0 || $qty>100000000) respond(422,['error'=>'Sale item quantity is invalid.']);
+                $productLock->execute([$branchId,$pid,$user['business_id']]);
+                $product=$productLock->fetch();
+                if (!$product) respond(404,['error'=>'A sale product was not found.']);
+                if ((float)$product['qty']+0.000001 < (float)$qty) respond(409,['error'=>'Insufficient stock for '.$product['name'].'.']);
+                $price=round((float)$product['selling_price'],2);
+                $line=round($price*(float)$qty,2);
+                $subtotal=round($subtotal+$line,2);
+                $normalized[]=['id'=>(int)$product['id'],'name'=>$product['name'],'qty'=>(float)$qty,'price'=>$price,'cost'=>(float)$product['cost_price'],'line'=>$line];
+            }
+            $total=round($subtotal-(float)$discount,2);
+            if ($total<0) respond(422,['error'=>'Discount cannot exceed subtotal.']);
+            $createdAt=(string)($input['created_at'] ?? date('Y-m-d H:i:s'));
+            $timestamp=strtotime($createdAt);
+            if ($timestamp===false || $timestamp>time()+300 || $timestamp<time()-60*60*24*90) $createdAt=date('Y-m-d H:i:s');
+            $insert=$pdo->prepare("INSERT INTO sales (business_id,branch_id,client_uuid,invoice_no,subtotal,discount,vat_percent,vat_amount,total,payment_method,sync_status,cashier_id,created_at) VALUES (?,?,?,?,?,?,0,0,?,?, 'synced',?,?)");
+            $insert->execute([$user['business_id'],$branchId,$uuid,$invoice,$subtotal,$discount,$total,$payment,$user['id'],$createdAt]);
+            $saleId=(int)$pdo->lastInsertId();
+            $itemInsert=$pdo->prepare('INSERT INTO sale_items (sale_id,product_id,product_name,qty,unit_price,unit_cost,line_total) VALUES (?,?,?,?,?,?,?)');
+            $stockUpdate=$pdo->prepare('UPDATE branch_stock SET qty=qty-? WHERE branch_id=? AND product_id=? AND qty>=?');
+            $movement=$pdo->prepare("INSERT INTO stock_movements (branch_id,product_id,movement_type,qty_change,reference,user_id) VALUES (?,?, 'sale',?,?,?)");
+            foreach ($normalized as $it) {
+                $itemInsert->execute([$saleId,$it['id'],$it['name'],$it['qty'],$it['price'],$it['cost'],$it['line']]);
+                $stockUpdate->execute([$it['qty'],$branchId,$it['id'],$it['qty']]);
+                if ($stockUpdate->rowCount()!==1) throw new RuntimeException('Stock changed during checkout; retry the sale.');
+                $movement->execute([$branchId,$it['id'],-$it['qty'],'SALE-'.$invoice,$user['id']]);
+            }
+            $result=['sale_id'=>$saleId,'client_uuid'=>$uuid,'invoice_no'=>$invoice,'subtotal'=>$subtotal,'discount'=>(float)$discount,'total'=>$total,'payment_method'=>$payment,'created_at'=>$createdAt];
+            $receiptInsert=$pdo->prepare('INSERT INTO sync_receipts (business_id,client_uuid,result_json) VALUES (?,?,?)');
+            $receiptInsert->execute([$user['business_id'],$uuid,json_encode($result,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+            $audit=$pdo->prepare('INSERT INTO audit_logs (business_id,user_id,action,entity_type,entity_id,details) VALUES (?,?,?,?,?,?)');
+            $audit->execute([$user['business_id'],$user['id'],'sale.created','sale',(string)$saleId,json_encode(['invoice_no'=>$invoice,'total'=>$total,'payment_method'=>$payment],JSON_UNESCAPED_UNICODE)]);
+            $pdo->commit();
+            respond(201,['ok'=>true,'sale'=>$result]);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof PDOException && $e->getCode()==='23000') respond(409,['error'=>'Duplicate sale invoice or synchronization ID.']);
+            throw $e;
+        }
+    }
+
     if ($action === 'suppliers' && $method === 'GET') {
         $stmt = $pdo->prepare('SELECT s.id,s.name,s.phone,s.email,s.tax_number,s.address,COALESCE(p.total_purchased,0) AS total_purchased,COALESCE(pay.total_paid,0) AS total_paid,COALESCE(p.total_purchased,0)-COALESCE(pay.total_paid,0) AS balance_due FROM suppliers s LEFT JOIN (SELECT supplier_id,SUM(total) total_purchased FROM purchases WHERE business_id=? GROUP BY supplier_id) p ON p.supplier_id=s.id LEFT JOIN (SELECT supplier_id,SUM(amount) total_paid FROM supplier_payments WHERE business_id=? GROUP BY supplier_id) pay ON pay.supplier_id=s.id WHERE s.business_id=? AND s.active=1 ORDER BY s.name LIMIT 1000');
         $stmt->execute([$user['business_id'],$user['business_id'],$user['business_id']]);
