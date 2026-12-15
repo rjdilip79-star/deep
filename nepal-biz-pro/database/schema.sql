@@ -1,0 +1,127 @@
+CREATE TABLE businesses (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ name VARCHAR(180) NOT NULL,
+ country CHAR(2) NOT NULL DEFAULT 'NP',
+ currency CHAR(3) NOT NULL DEFAULT 'NPR',
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE branches (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ name VARCHAR(150) NOT NULL,
+ timezone VARCHAR(60) NOT NULL DEFAULT 'Asia/Kathmandu',
+ active BOOLEAN NOT NULL DEFAULT TRUE,
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE users (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ name VARCHAR(120) NOT NULL,
+ email VARCHAR(190) NOT NULL,
+ password_hash VARCHAR(255) NOT NULL,
+ role ENUM('owner','admin','manager','cashier','accountant') NOT NULL DEFAULT 'cashier',
+ active BOOLEAN NOT NULL DEFAULT TRUE,
+ UNIQUE KEY uq_user_business_email(business_id,email),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE products (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ sku VARCHAR(80) NOT NULL,
+ barcode VARCHAR(100) NULL,
+ name VARCHAR(190) NOT NULL,
+ category VARCHAR(120) NULL,
+ unit VARCHAR(30) NOT NULL DEFAULT 'pcs',
+ cost_price DECIMAL(14,2) NOT NULL DEFAULT 0,
+ selling_price DECIMAL(14,2) NOT NULL DEFAULT 0,
+ reorder_level DECIMAL(14,3) NOT NULL DEFAULT 0,
+ active BOOLEAN NOT NULL DEFAULT TRUE,
+ UNIQUE KEY uq_product_sku(business_id,sku),
+ UNIQUE KEY uq_product_barcode(business_id,barcode),
+ INDEX idx_product_name(business_id,name),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE branch_stock (
+ branch_id BIGINT UNSIGNED NOT NULL,
+ product_id BIGINT UNSIGNED NOT NULL,
+ qty DECIMAL(14,3) NOT NULL DEFAULT 0,
+ updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ PRIMARY KEY(branch_id,product_id),
+ FOREIGN KEY (branch_id) REFERENCES branches(id),
+ FOREIGN KEY (product_id) REFERENCES products(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sales (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ branch_id BIGINT UNSIGNED NOT NULL,
+ client_uuid CHAR(36) NOT NULL,
+ invoice_no VARCHAR(48) NOT NULL,
+ subtotal DECIMAL(14,2) NOT NULL,
+ discount DECIMAL(14,2) NOT NULL DEFAULT 0,
+ vat_percent DECIMAL(6,3) NOT NULL DEFAULT 0,
+ vat_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+ total DECIMAL(14,2) NOT NULL,
+ payment_method ENUM('cash','card','qr','credit') NOT NULL,
+ sync_status ENUM('synced','review') NOT NULL DEFAULT 'synced',
+ cashier_id BIGINT UNSIGNED NOT NULL,
+ created_at DATETIME NOT NULL,
+ UNIQUE KEY uq_sale_client_uuid(business_id,client_uuid),
+ UNIQUE KEY uq_sale_invoice(business_id,invoice_no),
+ FOREIGN KEY (business_id) REFERENCES businesses(id),
+ FOREIGN KEY (branch_id) REFERENCES branches(id),
+ FOREIGN KEY (cashier_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sale_items (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ sale_id BIGINT UNSIGNED NOT NULL,
+ product_id BIGINT UNSIGNED NOT NULL,
+ product_name VARCHAR(190) NOT NULL,
+ qty DECIMAL(14,3) NOT NULL,
+ unit_price DECIMAL(14,2) NOT NULL,
+ unit_cost DECIMAL(14,2) NOT NULL,
+ line_total DECIMAL(14,2) NOT NULL,
+ FOREIGN KEY (sale_id) REFERENCES sales(id),
+ FOREIGN KEY (product_id) REFERENCES products(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE stock_movements (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ branch_id BIGINT UNSIGNED NOT NULL,
+ product_id BIGINT UNSIGNED NOT NULL,
+ movement_type ENUM('opening','purchase','sale','transfer_in','transfer_out','return','damage','adjustment') NOT NULL,
+ qty_change DECIMAL(14,3) NOT NULL,
+ reference VARCHAR(100) NULL,
+ user_id BIGINT UNSIGNED NULL,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY (branch_id) REFERENCES branches(id),
+ FOREIGN KEY (product_id) REFERENCES products(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sync_receipts (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ client_uuid CHAR(36) NOT NULL,
+ result_json JSON NOT NULL,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_sync_uuid(business_id,client_uuid),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE audit_logs (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ business_id BIGINT UNSIGNED NOT NULL,
+ user_id BIGINT UNSIGNED NULL,
+ action VARCHAR(100) NOT NULL,
+ entity_type VARCHAR(80) NOT NULL,
+ entity_id VARCHAR(80) NULL,
+ details JSON NULL,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ INDEX idx_audit_business_date(business_id,created_at),
+ FOREIGN KEY (business_id) REFERENCES businesses(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
