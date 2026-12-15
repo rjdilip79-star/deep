@@ -17,12 +17,12 @@ One business platform for Nepal retail and hospitality:
 - Local IndexedDB transaction persistence while offline.
 - Service-worker app-shell caching.
 - PHP API foundation: health check, session login, current-user endpoint, logout, business-scoped product listing, and role-restricted product creation.
-- Prepared SQL statements, password verification, session ID rotation, HttpOnly/SameSite cookies, CSRF checks for state-changing requests, and business/branch scoping in the product endpoints.
+- Prepared SQL statements, password verification, session ID rotation, HttpOnly/SameSite cookies, CSRF checks for state-changing requests, and business/branch scoping in product and inventory endpoints.\n- Branch stock listing and controlled stock movements (opening, purchase, return, damage and adjustment), applied in a database transaction with a movement history and audit entry.
 
 ## Important limitations
 This is an early development build, not a production-ready or certified POS. The browser demo currently uses sample products. The POS UI does not yet call the PHP API, and pending local sales are **not yet uploaded or synchronized**. The sync button intentionally reports that cloud sync is not configured. Do not use this build for live financial records or real customer billing.
 
-The API still needs login rate limiting, password reset, MFA, stronger session lifecycle controls, complete authorization tests, transactional/idempotent sale synchronization, stock conflict handling, full accounting, audit logging, and automated security tests before public deployment.
+The API still needs login rate limiting, password reset, MFA, stronger session lifecycle controls, complete authorization tests, transactional/idempotent sale synchronization, multi-terminal stock conflict handling, full accounting, and automated security tests before public deployment.
 
 ## Local development
 1. Install PHP 8.2+ with PDO MySQL and the required extensions (including mbstring).
@@ -37,7 +37,7 @@ The API still needs login rate limiting, password reset, MFA, stronger session l
 - `GET /api.php?action=me` — current authenticated user and CSRF token.
 - `POST /api.php?action=logout` — requires `X-CSRF-Token`.
 - `GET /api.php?action=products&branch_id=1` — authenticated, business-scoped products.
-- `POST /api.php?action=products` — owner/admin/manager only; requires `X-CSRF-Token`.
+- `POST /api.php?action=products` — owner/admin/manager only; requires `X-CSRF-Token`.\n- `GET /api.php?action=stock&branch_id=1` — authenticated branch stock list.\n- `POST /api.php?action=stock` — owner/admin/manager only; JSON fields: `branch_id`, `product_id`, `movement_type`, `quantity`, optional `reference`; requires `X-CSRF-Token`. `damage` accepts a positive quantity and deducts it; `adjustment` accepts a positive or negative change. Negative resulting stock is rejected.
 
 Create user passwords with PHP `password_hash($password, PASSWORD_DEFAULT)`. Never store plaintext passwords or commit real secrets.
 
