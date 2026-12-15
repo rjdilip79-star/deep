@@ -162,7 +162,7 @@ try {
             if ($total<0) respond(422,['error'=>'Discount cannot exceed subtotal.']);
             $createdAt=(string)($input['created_at'] ?? date('Y-m-d H:i:s'));
             $timestamp=strtotime($createdAt);
-            if ($timestamp===false || $timestamp>time()+300 || $timestamp<time()-60*60*24*90) $createdAt=date('Y-m-d H:i:s');
+            if ($timestamp===false || $timestamp>time()+300 || $timestamp<time()-60*60*24*90) $createdAt=date('Y-m-d H:i:s'); else $createdAt=date('Y-m-d H:i:s',$timestamp);
             $insert=$pdo->prepare("INSERT INTO sales (business_id,branch_id,client_uuid,invoice_no,subtotal,discount,vat_percent,vat_amount,total,payment_method,sync_status,cashier_id,created_at) VALUES (?,?,?,?,?,?,0,0,?,?, 'synced',?,?)");
             $insert->execute([$user['business_id'],$branchId,$uuid,$invoice,$subtotal,$discount,$total,$payment,$user['id'],$createdAt]);
             $saleId=(int)$pdo->lastInsertId();
