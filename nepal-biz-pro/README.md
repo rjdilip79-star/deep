@@ -1,4 +1,4 @@
-# Nepal Biz Pro — bilingual POS foundation
+# Nepal Biz Pro — bilingual touchscreen-ready POS development build
 
 This project lives on the isolated `nepal-biz-pro` branch.
 
@@ -12,8 +12,8 @@ One business platform for Nepal retail and hospitality:
 - PHP 8.2+ JSON API and MySQL 8 schema foundation\n- International-ready configuration schema: business locale, timezone, date/number formats, configurable tax rates, payment methods, exchange-rate records and per-sale tax breakdown; Nepal (NP/NPR, Asia/Kathmandu) remains the default
 
 ## Current implemented scope
-- Responsive bilingual POS prototype with language switching.
-- Demo product catalogue, cart, payment-method selection and local sale history.
+- Responsive bilingual touchscreen-ready POS interface with language switching and larger touch targets.
+- Sample product catalogue, cart, payment-method selection, barcode test values and local sale history.
 - Local IndexedDB transaction persistence while offline.
 - Service-worker app-shell caching.
 - PHP API foundation: health check, session login, current-user endpoint, logout, business-scoped product listing, and role-restricted product creation.
