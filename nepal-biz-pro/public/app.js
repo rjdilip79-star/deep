@@ -17,7 +17,7 @@ const dictionary = {
     notConfigured:'Cloud API जोडिएको छैन। स्थानीय बिक्री सुरक्षित छन्।',
     stock:'स्टक', paymentCash:'नगद / Cash', paymentQR:'QR', paymentCard:'कार्ड / Card',
     paymentCredit:'उधारो / Credit', remove:'हटाउनुहोस्', qty:'परिमाण',
-    hardwareTitle:'POS Hardware Station',hardwareIntro:'एउटै POS स्टेशनमा आवश्यक उपकरणहरू जडान र व्यवस्थापन गर्नुहोस्।',setupRequired:'सेटअप आवश्यक',notConfigured:'जडान पुष्टि भएको छैन',touchscreen:'Touchscreen POS Terminal',touchscreenDesc:'मुख्य कम्प्युटर र टच डिस्प्ले',barcodeScanner:'Barcode Scanner',scannerDesc:'USB / Bluetooth · Keyboard-wedge support',receiptPrinter:'Thermal Receipt Printer',printerDesc:'58mm / 80mm · ESC/POS compatible',cashDrawer:'Cash Drawer',drawerDesc:'Printer-kick वा supported interface',cardReader:'Card / QR Payment Terminal',readerDesc:'Payment provider अनुसार integration',ups:'UPS Power Backup',upsDesc:'बिजुली जाँदा POS सुरक्षित राख्न',scannerTest:'Barcode Scanner Input',scannerTestDesc:'USB/Bluetooth scanner ले यो बाकसमा barcode टाइप गरेर Enter पठाउन सक्छ।',scanAdd:'Scan गरेर सामान थप्नुहोस्',hardwareNote:'नोट: उपकरणको वास्तविक जडान र Cash Drawer / Thermal Printer को सीधा नियन्त्रणका लागि OS driver वा स्थानीय Hardware Bridge चाहिन्छ। यो पेजले जडान भएको भनेर झूटो स्थिति देखाउँदैन.',scannerPlaceholder:'Scan barcode here / यहाँ Scan गर्नुहोस्',scanFound:'सामान कार्टमा थपियो।',scanUnknown:'यो barcode नमुना सामानमा भेटिएन। वास्तविक Product Catalog जोड्न बाँकी छ.'
+    hardwareTitle:'POS Hardware Station',hardwareIntro:'एउटै POS स्टेशनमा आवश्यक उपकरणहरू जडान र व्यवस्थापन गर्नुहोस्।',setupRequired:'सेटअप आवश्यक',notConfigured:'जडान पुष्टि भएको छैन',touchscreen:'Touchscreen POS Terminal',touchscreenDesc:'मुख्य कम्प्युटर र टच डिस्प्ले',barcodeScanner:'Barcode Scanner',scannerDesc:'USB / Bluetooth · Keyboard-wedge support',receiptPrinter:'Thermal Receipt Printer',printerDesc:'58mm / 80mm · ESC/POS compatible',cashDrawer:'Cash Drawer',drawerDesc:'Printer-kick वा supported interface',cardReader:'Card / QR Payment Terminal',readerDesc:'Payment provider अनुसार integration',ups:'UPS Power Backup',upsDesc:'बिजुली जाँदा POS सुरक्षित राख्न',scannerTest:'Barcode Scanner Input',scannerTestDesc:'USB/Bluetooth scanner ले यो बाकसमा barcode टाइप गरेर Enter पठाउन सक्छ।',scanAdd:'Scan गरेर सामान थप्नुहोस्',hardwareNote:'नोट: उपकरणको वास्तविक जडान र Cash Drawer / Thermal Printer को सीधा नियन्त्रणका लागि OS driver वा स्थानीय Hardware Bridge चाहिन्छ। यो पेजले जडान भएको भनेर झूटो स्थिति देखाउँदैन.',scannerPlaceholder:'Scan barcode here / यहाँ Scan गर्नुहोस्',scanFound:'सामान कार्टमा थपियो।',scanUnknown:'यो barcode नमुना सामानमा भेटिएन। वास्तविक Product Catalog जोड्न बाँकी छ.',
     demo:'नमुना सामान', emptyCart:'कार्ट खाली छ।', localInvoice:'स्थानीय बिल',
     pending:'सिंक बाँकी', error:'त्रुटि भयो। कृपया फेरि प्रयास गर्नुहोस्।'
   },
@@ -45,10 +45,10 @@ const dictionary = {
 let language = localStorage.getItem('nbp-language') === 'en' ? 'en' : 'ne';
 const t = key => dictionary[language][key] || key;
 const demoProducts = [
-  {id:1,name:{ne:'चामल ५ केजी',en:'Rice 5kg'},sku:'RICE-5',price:850,stock:20},
-  {id:2,name:{ne:'खाने तेल १ लिटर',en:'Cooking Oil 1L'},sku:'OIL-1',price:290,stock:35},
-  {id:3,name:{ne:'मिनरल वाटर १ लिटर',en:'Mineral Water 1L'},sku:'WATER-1',price:35,stock:100},
-  {id:4,name:{ne:'चाउचाउ',en:'Instant Noodles'},sku:'NOODLE',price:25,stock:80}
+  {id:1,name:{ne:'चामल ५ केजी',en:'Rice 5kg'},sku:'RICE-5',barcode:'890100000001',price:850,stock:20},
+  {id:2,name:{ne:'खाने तेल १ लिटर',en:'Cooking Oil 1L'},sku:'OIL-1',barcode:'890100000002',price:290,stock:35},
+  {id:3,name:{ne:'मिनरल वाटर १ लिटर',en:'Mineral Water 1L'},sku:'WATER-1',barcode:'890100000003',price:35,stock:100},
+  {id:4,name:{ne:'चाउचाउ',en:'Instant Noodles'},sku:'NOODLE',barcode:'890100000004',price:25,stock:80}
 ];
 let products = demoProducts;
 let cart = [];
@@ -171,7 +171,7 @@ $('#checkout').addEventListener('click',checkout);
 $('#sync').addEventListener('click',syncPending);
 function scanBarcode(){
   const field=$('#scannerInput'); const code=field.value.trim(); if(!code)return;
-  const product=products.find(p=>p.sku.toLowerCase()===code.toLowerCase() || String(p.id)===code);
+  const product=products.find(p=>p.sku.toLowerCase()===code.toLowerCase() || String(p.id)===code || (p.barcode && p.barcode===code));
   if(product){addToCart(product.id);setText($('#hardwareMessage'),t('scanFound'));}
   else setText($('#hardwareMessage'),t('scanUnknown'));
   field.value='';field.focus();
