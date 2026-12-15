@@ -113,6 +113,111 @@ try {
         respond(200, ['ok' => true]);
     }
 
+    if ($action === 'suppliers' && $method === 'GET') {
+        $stmt = $pdo->prepare('SELECT s.id,s.name,s.phone,s.email,s.tax_number,s.address,COALESCE(p.total_purchased,0) AS total_purchased,COALESCE(pay.total_paid,0) AS total_paid,COALESCE(p.total_purchased,0)-COALESCE(pay.total_paid,0) AS balance_due FROM suppliers s LEFT JOIN (SELECT supplier_id,SUM(total) total_purchased FROM purchases WHERE business_id=? GROUP BY supplier_id) p ON p.supplier_id=s.id LEFT JOIN (SELECT supplier_id,SUM(amount) total_paid FROM supplier_payments WHERE business_id=? GROUP BY supplier_id) pay ON pay.supplier_id=s.id WHERE s.business_id=? AND s.active=1 ORDER BY s.name LIMIT 1000');
+        $stmt->execute([$user['business_id'],$user['business_id'],$user['business_id']]);
+        respond(200, ['suppliers'=>$stmt->fetchAll()]);
+    }
+
+    if ($action === 'suppliers' && $method === 'POST') {
+        if (!in_array($user['role'], ['owner','admin','manager'], true)) respond(403, ['error'=>'You do not have permission to add suppliers.']);
+        $input=body();
+        $name=trim((string)($input['name'] ?? ''));
+        $phone=trim((string)($input['phone'] ?? ''));
+        $email=trim((string)($input['email'] ?? ''));
+        $taxNo=trim((string)($input['tax_number'] ?? ''));
+        $address=trim((string)($input['address'] ?? ''));
+        if ($name==='' || mb_strlen($name)>180 || strlen($phone)>40 || strlen($taxNo)>100 || strlen($address)>255 ||
+            ($email!=='' && !filter_var($email,FILTER_VALIDATE_EMAIL))) respond(422,['error'=>'Supplier details are invalid.']);
+        $stmt=$pdo->prepare('INSERT INTO suppliers (business_id,name,phone,email,tax_number,address) VALUES (?,?,?,?,?,?)');
+        $stmt->execute([$user['business_id'],$name,$phone ?: null,$email ?: null,$taxNo ?: null,$address ?: null]);
+        respond(201,['ok'=>true,'supplier_id'=>(int)$pdo->lastInsertId()]);
+    }
+
+    if ($action === 'purchases' && $method === 'GET') {
+        $stmt=$pdo->prepare('SELECT p.id,p.invoice_no,p.purchase_date,p.subtotal,p.tax_amount,p.discount,p.total,s.name AS supplier_name,b.name AS branch_name FROM purchases p JOIN suppliers s ON s.id=p.supplier_id JOIN branches b ON b.id=p.branch_id WHERE p.business_id=? ORDER BY p.purchase_date DESC,p.id DESC LIMIT 500');
+        $stmt->execute([$user['business_id']]);
+        respond(200,['purchases'=>$stmt->fetchAll()]);
+    }
+
+    if ($action === 'purchases' && $method === 'POST') {
+        if (!in_array($user['role'], ['owner','admin','manager','accountant'], true)) respond(403,['error'=>'You do not have permission to record purchases.']);
+        $input=body();
+        $branchId=filter_var($input['branch_id'] ?? null,FILTER_VALIDATE_INT);
+        $supplierId=filter_var($input['supplier_id'] ?? null,FILTER_VALIDATE_INT);
+        $invoice=trim((string)($input['invoice_no'] ?? ''));
+        $date=(string)($input['purchase_date'] ?? date('Y-m-d'));
+        $tax=filter_var($input['tax_amount'] ?? 0,FILTER_VALIDATE_FLOAT);
+        $discount=filter_var($input['discount'] ?? 0,FILTER_VALIDATE_FLOAT);
+        $paid=filter_var($input['paid_amount'] ?? 0,FILTER_VALIDATE_FLOAT);
+        $paymentMethod=(string)($input['payment_method'] ?? 'cash');
+        $reference=trim((string)($input['payment_reference'] ?? ''));
+        $notes=trim((string)($input['notes'] ?? ''));
+        $items=$input['items'] ?? null;
+        $validDate=DateTimeImmutable::createFromFormat('!Y-m-d',$date);
+        if (!$branchId || !$supplierId || $invoice==='' || strlen($invoice)>80 ||
+            !$validDate || $validDate->format('Y-m-d')!==$date ||
+            $tax===false || $tax<0 || $discount===false || $discount<0 ||
+            $paid===false || $paid<0 || !in_array($paymentMethod,['cash','card','bank','qr','other'],true) ||
+            strlen($reference)>100 || strlen($notes)>500 || !is_array($items) || count($items)<1 || count($items)>200) {
+            respond(422,['error'=>'Purchase details are invalid.']);
+        }
+        $b=$pdo->prepare('SELECT id FROM branches WHERE id=? AND business_id=? AND active=1');
+        $b->execute([$branchId,$user['business_id']]);
+        if (!$b->fetch()) respond(404,['error'=>'Branch not found.']);
+        $s=$pdo->prepare('SELECT id FROM suppliers WHERE id=? AND business_id=? AND active=1');
+        $s->execute([$supplierId,$user['business_id']]);
+        if (!$s->fetch()) respond(404,['error'=>'Supplier not found.']);
+        $normalized=[]; $subtotal=0.0;
+        foreach ($items as $item) {
+            if (!is_array($item)) respond(422,['error'=>'Purchase item is invalid.']);
+            $pid=filter_var($item['product_id'] ?? null,FILTER_VALIDATE_INT);
+            $qty=filter_var($item['quantity'] ?? null,FILTER_VALIDATE_FLOAT);
+            $cost=filter_var($item['unit_cost'] ?? null,FILTER_VALIDATE_FLOAT);
+            if (!$pid || $qty===false || $cost===false || !is_finite((float)$qty) ||
+                $qty<=0 || $qty>100000000 || $cost<0 || $cost>100000000) respond(422,['error'=>'Purchase item quantity or cost is invalid.']);
+            $ps=$pdo->prepare('SELECT id,name FROM products WHERE id=? AND business_id=? AND active=1');
+            $ps->execute([$pid,$user['business_id']]);
+            $product=$ps->fetch();
+            if (!$product) respond(404,['error'=>'A purchase product was not found.']);
+            $line=round((float)$qty*(float)$cost,2);
+            $subtotal=round($subtotal+$line,2);
+            $normalized[]=['id'=>$pid,'name'=>$product['name'],'qty'=>(float)$qty,'cost'=>(float)$cost,'line'=>$line];
+        }
+        $total=round($subtotal+(float)$tax-(float)$discount,2);
+        if ($total<0 || (float)$paid>$total) respond(422,['error'=>'Purchase total or paid amount is invalid.']);
+        $pdo->beginTransaction();
+        try {
+            $ins=$pdo->prepare('INSERT INTO purchases (business_id,branch_id,supplier_id,invoice_no,purchase_date,subtotal,tax_amount,discount,total,notes,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+            $ins->execute([$user['business_id'],$branchId,$supplierId,$invoice,$date,$subtotal,$tax,$discount,$total,$notes ?: null,$user['id']]);
+            $purchaseId=(int)$pdo->lastInsertId();
+            $itemIns=$pdo->prepare('INSERT INTO purchase_items (purchase_id,product_id,product_name,qty,unit_cost,line_total) VALUES (?,?,?,?,?,?)');
+            $stockLock=$pdo->prepare('SELECT qty FROM branch_stock WHERE branch_id=? AND product_id=? FOR UPDATE');
+            $stockUpsert=$pdo->prepare('INSERT INTO branch_stock (branch_id,product_id,qty) VALUES (?,?,?) ON DUPLICATE KEY UPDATE qty=VALUES(qty)');
+            $movement=$pdo->prepare("INSERT INTO stock_movements (branch_id,product_id,movement_type,qty_change,reference,user_id) VALUES (?,?, 'purchase',?,?,?)");
+            foreach ($normalized as $it) {
+                $itemIns->execute([$purchaseId,$it['id'],$it['name'],$it['qty'],$it['cost'],$it['line']]);
+                $stockLock->execute([$branchId,$it['id']]);
+                $current=$stockLock->fetch();
+                $newQty=(float)($current['qty'] ?? 0)+$it['qty'];
+                $stockUpsert->execute([$branchId,$it['id'],$newQty]);
+                $movement->execute([$branchId,$it['id'],$it['qty'],'PUR-'.$invoice,$user['id']]);
+            }
+            if ((float)$paid>0) {
+                $pay=$pdo->prepare('INSERT INTO supplier_payments (business_id,supplier_id,purchase_id,amount,payment_method,reference,paid_at,created_by) VALUES (?,?,?,?,?,?,NOW(),?)');
+                $pay->execute([$user['business_id'],$supplierId,$purchaseId,$paid,$paymentMethod,$reference ?: null,$user['id']]);
+            }
+            $audit=$pdo->prepare('INSERT INTO audit_logs (business_id,user_id,action,entity_type,entity_id,details) VALUES (?,?,?,?,?,?)');
+            $audit->execute([$user['business_id'],$user['id'],'purchase.created','purchase',(string)$purchaseId,json_encode(['invoice_no'=>$invoice,'total'=>$total,'paid'=>$paid],JSON_UNESCAPED_UNICODE)]);
+            $pdo->commit();
+            respond(201,['ok'=>true,'purchase_id'=>$purchaseId,'subtotal'=>$subtotal,'tax_amount'=>(float)$tax,'discount'=>(float)$discount,'total'=>$total,'paid'=>(float)$paid,'balance_due'=>round($total-(float)$paid,2)]);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($e instanceof PDOException && $e->getCode()==='23000') respond(409,['error'=>'This supplier invoice number already exists for this business.']);
+            throw $e;
+        }
+    }
+
     // Branch stock: every movement is recorded and applied atomically.
     if ($action === 'stock' && $method === 'GET') {
         $branchId = filter_var($_GET['branch_id'] ?? null, FILTER_VALIDATE_INT);
