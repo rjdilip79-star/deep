@@ -1,30 +1,51 @@
-# Nepal Biz Pro — Cross-device POS foundation
+# Nepal Biz Pro — bilingual POS foundation
 
-This is an isolated project folder on the `nepal-biz-pro` branch.
+This project lives on the isolated `nepal-biz-pro` branch.
 
-## Product target
-One business system across:
-- Browser-based web app
-- Installable PWA on Android/iOS and desktop
-- Desktop wrapper (Electron) for Windows/macOS/Linux
-- Offline-first POS with IndexedDB queue and later synchronization
-- Central PHP 8.2+ / MySQL 8 cloud API
+## Product direction
+One business platform for Nepal retail and hospitality:
+- Nepali + English interface (Nepali is the default; choice is remembered on the device)
+- Browser-based web app and installable PWA shell
+- Shared responsive UI intended for desktop, tablet and mobile
+- Electron desktop wrapper foundation
+- Offline-first local sales storage using IndexedDB
+- PHP 8.2+ JSON API and MySQL 8 schema foundation
 
-## Current prototype scope
-Responsive POS screen, product list, cart, offline local transaction queue, service-worker app shell, and PHP API/schema foundation.
+## Current implemented scope
+- Responsive bilingual POS prototype with language switching.
+- Demo product catalogue, cart, payment-method selection and local sale history.
+- Local IndexedDB transaction persistence while offline.
+- Service-worker app-shell caching.
+- PHP API foundation: health check, session login, current-user endpoint, logout, business-scoped product listing, and role-restricted product creation.
+- Prepared SQL statements, password verification, session ID rotation, HttpOnly/SameSite cookies, CSRF checks for state-changing requests, and business/branch scoping in the product endpoints.
 
-## Run locally
-1. Install PHP 8.2+ with PDO MySQL.
-2. Create a MySQL database and import `database/schema.sql`.
-3. Copy `.env.example` to `.env` and set DB credentials and a long APP_KEY.
-4. Serve `public/` over HTTPS (or localhost for development).
-5. Open `public/index.html`. For production, configure the server to route `/api.php` and static files under the same origin.
+## Important limitations
+This is an early development build, not a production-ready or certified POS. The browser demo currently uses sample products. The POS UI does not yet call the PHP API, and pending local sales are **not yet uploaded or synchronized**. The sync button intentionally reports that cloud sync is not configured. Do not use this build for live financial records or real customer billing.
 
-## Desktop
-The PWA is installable in supported browsers. The `desktop/` folder contains an Electron wrapper configuration for packaging the same web app. Build signing and platform installers are deployment tasks.
+The API still needs login rate limiting, password reset, MFA, stronger session lifecycle controls, complete authorization tests, transactional/idempotent sale synchronization, stock conflict handling, full accounting, audit logging, and automated security tests before public deployment.
+
+## Local development
+1. Install PHP 8.2+ with PDO MySQL and the required extensions (including mbstring).
+2. Create a MySQL 8 database and import `database/schema.sql`.
+3. Copy `.env.example` to `.env`; set database credentials and keep the file outside the public web root.
+4. Configure the web server document root to `public/`. Use HTTPS except for localhost development.
+5. Open the site through the PHP-enabled web server; do not open the HTML file directly if you want service-worker/offline features.
+6. API health check: `/api.php?action=health`.
+
+## API foundation
+- `POST /api.php?action=login` — JSON body: `email`, `password`, `business_id`.
+- `GET /api.php?action=me` — current authenticated user and CSRF token.
+- `POST /api.php?action=logout` — requires `X-CSRF-Token`.
+- `GET /api.php?action=products&branch_id=1` — authenticated, business-scoped products.
+- `POST /api.php?action=products` — owner/admin/manager only; requires `X-CSRF-Token`.
+
+Create user passwords with PHP `password_hash($password, PASSWORD_DEFAULT)`. Never store plaintext passwords or commit real secrets.
+
+## Desktop and mobile
+The PWA can be installed by supported browsers when served over HTTPS. The `desktop/` folder is an Electron wrapper foundation; platform installers, code signing, printer/cash-drawer integration and update delivery remain to be built and tested. iOS/Android store apps are not yet packaged.
 
 ## Offline and synchronization design
-Sales are first stored locally with a UUID and `pending` status. The sync endpoint must be called when connectivity returns. The server must enforce unique transaction UUIDs, idempotency, per-branch stock rules, and conflict reporting. Do not assume two disconnected tills can safely sell the same last unit; configure stock allocation per terminal or require manager resolution.
+Each local sale receives a client UUID and remains pending on the device. The future sync service must be idempotent, enforce tenant/branch permissions, handle duplicate retries, reconcile stock safely, and report conflicts. Two disconnected tills must not both assume they can sell the last unit. Implement per-terminal stock allocation or manager resolution.
 
-## Production readiness
-This is an early engineering foundation, not a certified commercial POS. Before customer deployment implement full authentication/session hardening, branch and tenant isolation, server-side permission checks, idempotent sync, audit trail, backup/restore drills, automated tests, monitoring, TLS, printer/cash-drawer integrations, VAT/e-billing compliance validation with Nepal IRD, and an independent security review. Never use demo credentials or sample data in production.
+## Nepal launch requirements
+Validate VAT and invoice rules with Nepal's Inland Revenue Department (IRD), including any applicable electronic billing requirements, before launch. Also test local printers, barcode scanners, cash drawers, QR payments, backups/restores, security, load, and recovery with real pilot businesses. No IRD certification or compliance approval is claimed.
